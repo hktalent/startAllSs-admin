@@ -45,6 +45,8 @@ func main() {
 	mux.HandleFunc("/api/apply", handleApply)
 	mux.HandleFunc("/api/run", handleRun)
 	mux.HandleFunc("/api/status", handleStatus)
+	mux.HandleFunc("/api/services/status", handleServicesStatus)
+	mux.HandleFunc("/api/services/action", handleServicesAction)
 	mux.HandleFunc("/api/logs", handleLogs)
 	mux.HandleFunc("/api/launchd", handleLaunchd)
 
@@ -94,13 +96,13 @@ func handleHealth(w http.ResponseWriter, r *http.Request) {
 
 func handleMeta(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{
-		"scriptPath":        scriptPath,
-		"generatedConfig":   generatedConfigPath(),
-		"configPath":        configPath(),
-		"plistPath":         plistPath(),
+		"scriptPath":         scriptPath,
+		"generatedConfig":    generatedConfigPath(),
+		"configPath":         configPath(),
+		"plistPath":          plistPath(),
 		"plistStartInterval": ReadStartInterval(),
-		"launchdLabel":      launchdLabel,
-		"launchdTarget":     launchdTarget(),
+		"launchdLabel":       launchdLabel,
+		"launchdTarget":      launchdTarget(),
 	})
 }
 
@@ -203,6 +205,78 @@ func handleRun(w http.ResponseWriter, r *http.Request) {
 func handleStatus(w http.ResponseWriter, r *http.Request) {
 	out, err := RunScript("status", actionTimeout("status"))
 	writeJSON(w, map[string]any{"output": out, "ok": err == nil, "error": errString(err)})
+}
+
+// handleServicesStatus 返回每个服务的实时运行状态（容器 / tmux / 本地探活）。
+// GET /api/services/status            全部服务
+// GET /api/services/status?key=chat   单个服务
+func handleServicesStatus(w http.ResponseWriter, r *http.Request) {
+	cfg, err := loadConfig()
+	if err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
+	states := collectStates(cfg.Services, r.URL.Query().Get("key"))
+	writeJSON(w, map[string]any{
+		"ok":        true,
+		"services":  states,
+		"checkedAt": time.Now().Format("15:04:05"),
+	})
+}
+
+// handleServicesAction 对单个服务执行 start / stop / restart。
+// POST /api/services/action  body: {"key":"chat","action":"start"}
+func handleServicesAction(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, 405, "method not allowed")
+		return
+	}
+	var req struct {
+		Key    string `json:"key"`
+		Action string `json:"action"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, 400, "JSON 解析失败: "+err.Error())
+		return
+	}
+	switch req.Action {
+	case "start", "stop", "restart":
+	default:
+		writeError(w, 400, "非法 action: "+req.Action+"（只支持 start/stop/restart）")
+		return
+	}
+
+	cfg, err := loadConfig()
+	if err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
+	var svc *Service
+	for i := range cfg.Services {
+		if cfg.Services[i].Key == req.Key {
+			svc = &cfg.Services[i]
+			break
+		}
+	}
+	if svc == nil {
+		writeError(w, 404, "未知服务: "+req.Key)
+		return
+	}
+
+	out, actErr := PerformServiceAction(*svc, req.Action)
+	states := collectStates(cfg.Services, req.Key)
+	var st any
+	if len(states) > 0 {
+		st = states[0]
+	}
+	writeJSON(w, map[string]any{
+		"ok":     actErr == nil,
+		"key":    req.Key,
+		"action": req.Action,
+		"output": out,
+		"error":  errString(actErr),
+		"status": st,
+	})
 }
 
 func handleLogs(w http.ResponseWriter, r *http.Request) {

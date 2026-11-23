@@ -48,6 +48,27 @@ button svg{width:13px;height:13px}
 .svc-card .k{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px}
 .svc-card .n{font-weight:600;margin:2px 0 4px}
 .svc-card .meta{font-size:11px;color:var(--muted)}
+.svc-card .stat{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:5px 0 6px;
+  font-size:11px;color:var(--fg)}
+.svc-card .stat .txt{font-weight:600}
+.svc-card .stat .meta{color:var(--muted)}
+.svc-card .stat .warn-txt{color:var(--warn)}
+.svc-card .stat[title]:hover{opacity:.9}
+.svc-link{color:var(--accent);text-decoration:none;word-break:break-all}
+.svc-link:hover{text-decoration:underline;color:var(--accent2)}
+.link-btn{font-size:11px;font-weight:400;color:var(--accent);text-decoration:none;padding:2px 8px;
+  border:1px solid var(--border);border-radius:6px;background:var(--chip)}
+.link-btn:hover{border-color:var(--accent);text-decoration:none}
+.svc-card .acts{display:flex;gap:4px;margin-top:8px}
+.svc-card .acts button{padding:3px 8px;font-size:11px;flex:1;justify-content:center}
+.svc-card .acts button.danger{color:var(--err)}
+.svc-statusline{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:11px;
+  color:var(--muted);margin:0 0 12px;padding:8px 10px;background:var(--panel2);
+  border:1px solid var(--border);border-radius:8px}
+.svc-statusline b{color:var(--fg);font-weight:600}
+.svc-statusline .cchip{padding:1px 7px;border-radius:5px;background:var(--chip);color:var(--fg)}
+.auto-refresh{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);font-weight:400}
+.auto-refresh input{width:auto}
 .tag{display:inline-block;padding:1px 7px;border-radius:5px;background:var(--chip);font-size:10px;color:var(--muted)}
 .subrow{display:flex;gap:6px;align-items:center;margin-bottom:5px}
 .subrow input{flex:1}

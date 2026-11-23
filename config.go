@@ -18,20 +18,24 @@ type PublicEntry struct {
 
 // Service 单个被 startAllSs.sh 托管的服务。
 type Service struct {
-	Key             string        `json:"key"`               // 脚本变量前缀：chat/platform/scrcpy/strategy/qs/vi/gp（其它 key 走通用本地服务）
-	Name            string        `json:"name"`              // 展示名
-	Type            string        `json:"type"`              // docker-single | docker-compose | tmux
-	Builtin         bool          `json:"builtin,omitempty"` // 内置服务（升级后会按 key 自动补回到旧配置）
-	Enabled         bool          `json:"enabled"`           // 是否纳入托管（通用本地服务按此开关渲染）
-	Dir             string        `json:"dir"`               // 项目根目录
-	Containers      []string      `json:"containers"`        // docker 容器名（可多个，平台栈用）
-	Command         string        `json:"command"`           // 启动命令（如 gp: python3 ./run.py）
-	LocalScheme     string        `json:"localScheme"`       // http | https
-	LocalHost       string        `json:"localHost"`         // 一般 127.0.0.1
-	LocalPort       int           `json:"localPort"`         // 本地端口
-	LocalHealthPath string        `json:"localHealthPath"`   // 本地探活路径
-	TmuxSession     string        `json:"tmuxSession"`       // tmux 会话名（tmux 类型）
-	Publics         []PublicEntry `json:"publics"`           // 公网子域名列表
+	Key             string        `json:"key"`                     // 脚本变量前缀：chat/platform/scrcpy/strategy/qs/vi/gp（其它 key 走通用本地服务）
+	Name            string        `json:"name"`                    // 展示名
+	Type            string        `json:"type"`                    // docker-single | docker-compose | tmux
+	Builtin         bool          `json:"builtin,omitempty"`       // 内置服务（升级后会按 key 自动补回到旧配置）
+	Enabled         bool          `json:"enabled"`                 // 是否纳入托管（通用本地服务按此开关渲染）
+	Dir             string        `json:"dir"`                     // 项目根目录
+	Containers      []string      `json:"containers"`              // docker 容器名（可多个，平台栈用）
+	Command         string        `json:"command"`                 // 启动命令（如 gp: python3 ./run.py）
+	LocalScheme     string        `json:"localScheme"`             // http | https
+	LocalHost       string        `json:"localHost"`               // 一般 127.0.0.1
+	LocalPort       int           `json:"localPort"`               // 本地端口
+	LocalHealthPath string        `json:"localHealthPath"`         // 本地探活路径
+	TmuxSession     string        `json:"tmuxSession"`             // tmux 会话名（tmux / process 类型）
+	Publics         []PublicEntry `json:"publics"`                 // 公网子域名列表
+	LogFile         string        `json:"logFile,omitempty"`       // process 类型：stdout/stderr 重定向文件
+	WatchdogLabel   string        `json:"watchdogLabel,omitempty"` // 关联的自愈守护 launchd label（停止时暂停、启动时恢复）
+	WatchdogPlist   string        `json:"watchdogPlist,omitempty"` // 守护 plist 路径（留空按 label 在 ~/Library/LaunchAgents 下找）
+	AdminOnly       bool          `json:"adminOnly,omitempty"`     // 仅由管理台托管，不写入脚本的 LOCAL_SERVICE_*
 	// vi 专属
 	QdrantPort  int    `json:"qdrantPort,omitempty"`
 	BinPath     string `json:"binPath,omitempty"`
@@ -146,6 +150,26 @@ func defaultConfig() Config {
 				Containers:  []string{"remote-connect-manager", "rcm-guacd"},
 				LocalScheme: "http", LocalHost: "127.0.0.1", LocalPort: 8088, LocalHealthPath: "/",
 				Publics: []PublicEntry{},
+			},
+			{
+				// 单二进制 / 前台进程类服务：用 tmux 会话托管，按监听端口判活
+				Key: "netscope", Name: "NetScope · 网络监控", Type: "process", Builtin: true, Enabled: true,
+				Dir:         "/Users/51pwn/MyWork/NetScope",
+				Command:     "./netscope -iface en0 -port 8899",
+				LogFile:     "/Users/51pwn/MyWork/NetScope/run.log",
+				TmuxSession: "netscope",
+				LocalScheme: "http", LocalHost: "127.0.0.1", LocalPort: 8899, LocalHealthPath: "/",
+				Publics: []PublicEntry{},
+			},
+			{
+				// AdGuardHome + mitmproxy 广告过滤栈：自带 launchd 自愈守护，停止时一并暂停
+				Key: "adguard", Name: "AdGuardHome · 广告过滤", Type: "docker-compose", Builtin: true, Enabled: true,
+				Dir:         "/Users/51pwn/MyWork/AdGuardHome",
+				Containers:  []string{"adguardhome", "mitmproxy"},
+				LocalScheme: "http", LocalHost: "127.0.0.1", LocalPort: 3001, LocalHealthPath: "/",
+				Publics:       []PublicEntry{},
+				WatchdogLabel: "com.51pwn.adguard.watchdog",
+				AdminOnly:     true,
 			},
 		},
 	}
@@ -350,6 +374,11 @@ func (c *Config) RenderShellConfig() string {
 			w("GP_RUN_CMD", s.Command)
 		default:
 			// 新增的本地服务（无域名映射）：不生成 *_PUBLIC_URL，只登记到 LOCAL_SERVICE_*
+			if s.Type == "process" || s.AdminOnly {
+				// process 类型脚本不认；adminOnly 的服务不希望被全栈自愈抢着拉起 —— 都不写入 LOCAL_SERVICE_*
+				b.WriteString("# " + k + ": 仅由管理台托管（" + s.Type + "），未写入 LOCAL_SERVICE_*\n")
+				continue
+			}
 			if !s.Enabled {
 				b.WriteString("# （已停用，不纳入托管）\n")
 				continue

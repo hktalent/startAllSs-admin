@@ -29,17 +29,31 @@
   <!-- 服务配置 -->
   <section id="tab-svc">
     <div class="panel">
-      <h2>服务列表 <button class="icon-btn" id="btn-add-svc" style="margin-left:auto" title="新增无域名映射的本地服务">＋ 新增本地服务</button></h2>
+      <h2>服务列表
+        <button class="icon-btn" id="btn-svc-refresh" style="margin-left:auto" title="刷新所有服务运行状态">⟳ 状态</button>
+        <label class="auto-refresh" title="每 15 秒自动刷新一次状态"><input type="checkbox" id="svc-auto" checked> 自动刷新</label>
+        <button class="icon-btn" id="btn-add-svc" title="新增无域名映射的本地服务">＋ 新增本地服务</button>
+      </h2>
       <div class="svc-list" id="svc-list"></div>
     </div>
+    <div class="panel" id="svc-runlog" style="display:none">
+      <h2>操作输出 <span class="tag" id="svc-runlog-key"></span>
+        <button class="icon-btn" id="svc-runlog-close" style="margin-left:auto" title="关闭">✕</button>
+      </h2>
+      <pre class="out" id="svc-out"></pre>
+    </div>
     <div class="panel" id="svc-editor" style="display:none">
-      <h2>编辑服务 <span class="tag" id="ed-key"></span></h2>
+      <h2>编辑服务 <span class="tag" id="ed-key"></span>
+        <a id="ed-open" class="link-btn" target="_blank" rel="noopener" style="display:none" title="新窗口打开本地服务">↗ 打开本地服务</a>
+      </h2>
+      <div class="svc-statusline" id="ed-status">状态检查中…</div>
       <div class="row">
         <div class="field"><label>展示名</label><input id="ed-name"></div>
         <div class="field"><label>类型</label>
           <select id="ed-type">
             <option value="docker-single">docker-single</option>
             <option value="docker-compose">docker-compose</option>
+            <option value="process">process</option>
             <option value="tmux">tmux</option>
           </select>
         </div>
@@ -48,7 +62,9 @@
       <div class="row" style="margin-top:8px">
         <div class="field"><label>Docker 容器（逗号分隔）</label><input id="ed-containers"></div>
         <div class="field"><label>启动命令</label><input id="ed-command" placeholder="如 python3 ./run.py"></div>
-        <div class="field"><label>tmux 会话</label><input id="ed-tmux"></div>
+        <div class="field"><label>tmux 会话（tmux / process）</label><input id="ed-tmux"></div>
+        <div class="field"><label>日志文件（process）</label><input id="ed-logfile" placeholder="留空则 /tmp/&lt;key&gt;.log"></div>
+        <div class="field"><label>自愈守护（launchd label，可选）</label><input id="ed-watchdog" placeholder="如 com.51pwn.adguard.watchdog"></div>
       </div>
       <div class="row" style="margin-top:8px">
         <div class="field" style="min-width:90px;flex:0 0 90px"><label>协议</label>
@@ -157,7 +173,7 @@
   </section>
 </main>
 <div id="toast" class="toast" style="display:none"></div>
-<script src="footer.js?v=20261117a"></script>
+<script src="footer.js?v=20261122c"></script>
 <script src="app.js"></script>
 </body>
 </html>

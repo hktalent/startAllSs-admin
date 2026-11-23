@@ -9,6 +9,7 @@
 ## 功能
 
 - **服务配置**：每个被托管服务可编辑 Docker 容器、启动命令、项目根目录、本地协议/Host/端口/探活路径、tmux 会话、公网子域名（可多条）。
+- **单服务运行状态与启停**：每个服务卡片实时显示运行状态（容器 `n/m`、tmux 会话、本地探活 HTTP 码），并带「▶ 启动 / ↻ 重启 / ■ 停止」按钮，可只操作单个服务；支持手动刷新与 15 秒自动刷新。
 - **全局配置**：根域名、Cloudflared 容器、隧道 ID、CF 模式、日志路径、**自愈周期（秒，对应 launchd `StartInterval`）**、各类 `*_ONLY` / `SKIP_*` 跳过开关。
 - **应用配置**：一键把 Web 配置写盘 —— 生成 `startAllSs.config`（供脚本 source）+ 更新 plist 的 `StartInterval` + 重载 launchd，立即生效。
 - **运行控制**：在界面上执行 `start / status / check / stop / restart`，实时回显输出；可开启自动刷新状态。
@@ -107,7 +108,7 @@ rm ~/Library/LaunchAgents/com.51pwn.startallss-admin.plist
 
 ### 1. 服务配置
 
-左侧是服务卡片列表（chat / platform / scrcpy / strategy / qs / vi / gp），点击卡片在右侧编辑。每个服务可配置：
+左侧是服务卡片列表（chat / platform / scrcpy / strategy / qs / vi / gp / rcm / netscope / adguard），点击卡片在右侧编辑。每个服务可配置：
 
 | 字段 | 对应脚本变量 | 说明 |
 |---|---|---|
@@ -118,7 +119,8 @@ rm ~/Library/LaunchAgents/com.51pwn.startallss-admin.plist
 | 启动命令 | `GP_RUN_CMD` 等 | 如 `python3 ./run.py` |
 | 协议 / Host / 端口 | `*_LOCAL_URL` | 拼成 `scheme://host:port` |
 | 本地探活路径 | — | 拼到本地 URL 后做健康检查 |
-| tmux 会话 | `*_TMUX_SESSION` | tmux 类型服务使用 |
+| tmux 会话 | `*_TMUX_SESSION` | tmux / process 类型服务使用 |
+| 自愈守护 | — | 关联的 launchd label，停止该服务时一并暂停、启动时恢复（见下） |
 | 公网子域名 | `*_PUBLIC_URL` | 可增删多条；platform 第一条→`www`、第二条→`aitag` |
 | 探活路径 | — | 公网探活用 |
 
@@ -126,6 +128,56 @@ rm ~/Library/LaunchAgents/com.51pwn.startallss-admin.plist
 `gp` 服务额外字段：`GP_PYTHON`。
 
 > 服务的 `key`（chat/platform/...）决定它映射到脚本的哪组变量，**不可在界面修改**，避免映射错乱。
+
+#### 单服务运行状态与启停（卡片上的按钮）
+
+每个服务卡片顶部有一条状态行，数据由后端实时采集（不依赖 `startAllSs.sh`，也不会触发整栈自愈）。
+卡片上的 `🔌 http(s)://127.0.0.1:<端口>/` 是本地访问链接，点一下就在**新窗口**打开该服务首页（`target=_blank rel=noopener`，不会顺带选中卡片）；编辑面板标题右侧也有「↗ 打开本地服务」快捷入口。链接固定是 `scheme://host:port/`（不带探活路径），点开即服务首页。
+
+不同服务类型的状态判定：
+
+| 类型 | 状态判定 | 探活 |
+|---|---|---|
+| `docker-single` / `docker-compose` | `docker inspect` 逐个容器：全部 running → 运行中；部分 → 部分运行；都不在 → 已停止（并区分「容器不存在」和「存在但停了」） | `本地基础URL + 探活路径`，8s 超时，允许自签证书 |
+| `tmux` | `tmux has-session` 是否存在会话；会话缺失但探活正常 → 标注「运行中（tmux 会话缺失）」 | 同上 |
+| `process` | `lsof -iTCP:<端口> -sTCP:LISTEN` 找到监听 PID → 运行中（显示 PID）；端口通但没抓到 PID → 运行中；tmux 会话在但端口不通 → 已停止（会话残留） | 同上 |
+
+卡片底部三个按钮（点按钮不会触发展开编辑器）：
+
+- **▶ 启动**：容器类型先 `docker start` 已存在的容器；有容器不存在且目录里有 compose 文件时，回退 `docker compose -f <file> up -d`。tmux 类型优先执行「启动脚本」，其次「启动命令」，都没配则自动识别目录下的 `start.sh` / `start0.sh` / `run.sh`，用 `tmux new-session -d -s <会话> -c <目录>` 拉起。
+- **■ 停止**：容器类型执行 `docker stop`（**不会** `compose down`，不删容器/网络/卷）；tmux / process 类型先执行「停止脚本」或结束 tmux 会话，再按端口找到 PID 发 `SIGTERM`，16 秒内没退再 `SIGKILL`。停止前会弹一次确认。
+- **↻ 重启**：先停再等 2 秒启动，输出里分段回显。
+
+启停结果与命令输出显示在「操作输出」面板；`enabled=false` 的服务会被拒绝操作并提示先启用。docker / tmux 的报错（例如 Docker 守护进程不可用、目录没有 compose 文件）会原样带到界面，便于定位。
+
+#### 单二进制 / 前台进程（process 类型）
+
+不是 Docker、也不是自己建 tmux 会话的程序（如 NetScope 这种单二进制），用 `process` 类型纳入管理：
+
+| 字段 | 说明 |
+|---|---|
+| 启动命令 | 完整命令行，如 `./netscope -iface en0 -port 8899`（相对路径按项目根目录解析） |
+| tmux 会话 | 托管用的会话名，留空则用服务 `key`；启动时会 `tmux new-session -d -s <会话> -c <目录> <命令> >> <日志> 2>&1` |
+| 日志文件 | stdout/stderr 重定向到这里；留空则 `/tmp/<key>.log` |
+
+- **判活**：以「端口有没有监听」为准（`lsof` 找 PID），不依赖进程名匹配，所以手工在终端起的实例也能被识别（显示其 PID），再点「启动」会直接返回「已在运行（PID x），无需启动」。
+- **用 tmux 托管的原因**：进程挂在 tmux server 下，管理台自己重启（launchd `kickstart -k`）不会把它带走；同时可以 `tmux attach -t <会话>` 直接看实时输出。
+- **启动失败诊断**：启动后 20 秒内端口未监听，会把日志尾部一起回显（常见原因：端口被占用、缺少 BPF 抓包权限、命令写错）。
+- 这类服务**不写入** `LOCAL_SERVICE_*`（`startAllSs.sh` 只认 docker / tmux），生成配置里只留一行注释，不会被脚本误拉起。
+- 内置的 `netscope`（NetScope 网络监控，`http://127.0.0.1:8899`）就是例子：目录 `/Users/51pwn/MyWork/NetScope`，命令 `./netscope -iface en0 -port 8899`。
+
+#### 带自愈守护的服务（停止时同步暂停守护）
+
+有些服务外面还有一层 launchd 定时守护，会在服务挂掉时自动把它拉起来（例如 AdGuardHome 的 `scripts/watchdog.sh`，每 60 秒探测 DNS 是否真的在拦截广告域名，连续 2 次异常就 `docker compose up -d --force-recreate`）。这种服务如果在管理台点「停止」却只停容器，**2 分钟后就会被守护自动拉起**，看起来像"停止无效"。
+
+在服务的「自愈守护」字段填上守护的 launchd label（如 `com.51pwn.adguard.watchdog`）后：
+
+- **■ 停止**：停容器后 `launchctl bootout gui/<uid>/<label>`，守护不再复活它；卡片状态行显示「守护 已暂停」
+- **▶ 启动**：先启动容器，再 `launchctl bootstrap gui/<uid> ~/Library/LaunchAgents/<label>.plist`，守护恢复；显示「守护 运行中」
+- 未填 label 的服务不涉及守护，行为和之前一致
+- 注意：守护 plist 仍在 `~/Library/LaunchAgents`，**重新登录会按 `RunAtLoad` 自动加载**，届时服务会被重新拉起（这是预期行为，避免你忘了恢复）
+
+内置的 `adguard`（AdGuardHome + mitmproxy 广告过滤栈，`http://127.0.0.1:3001`，容器 `adguardhome` / `mitmproxy`）就是例子。它同时标记了 `adminOnly`：不写入 `LOCAL_SERVICE_*`，避免被 `startAllSs.sh` 的全栈自愈和它自己的 watchdog 两边抢着拉起。
 
 #### 新增：无域名映射的本地服务
 
@@ -208,6 +260,8 @@ LOCAL_SERVICE_1='rcm|remote-connect-manager|docker-compose|/Users/51pwn/MyWork/r
 | POST | `/api/apply` | 应用配置：写配置文件 + 改 plist + 重载 launchd |
 | POST | `/api/run` | body `{"action":"start\|status\|check\|stop\|restart"}`，执行脚本 |
 | GET | `/api/status` | 等价于 `action=status` |
+| GET | `/api/services/status` | 每个服务的实时运行状态（容器 / tmux / 本地探活）；`?key=chat` 只看一个 |
+| POST | `/api/services/action` | body `{"key":"chat","action":"start\|stop\|restart"}`，只操作单个服务，返回命令输出与操作后的状态 |
 | GET | `/api/logs?file=launchd\|compose&lines=200` | tail 日志 |
 | GET | `/api/launchd` | `launchctl print` 信息 |
 | POST | `/api/launchd?action=reload\|kickstart` | 重载 / 立即触发 |
@@ -223,6 +277,14 @@ curl -s -X POST http://127.0.0.1:8787/api/apply | python3 -m json.tool
 
 # 触发一次自愈
 curl -s -X POST 'http://127.0.0.1:8787/api/launchd?action=kickstart'
+
+# 单服务状态（全部 / 单个）
+curl -s http://127.0.0.1:8787/api/services/status | python3 -m json.tool
+curl -s 'http://127.0.0.1:8787/api/services/status?key=qs' | python3 -m json.tool
+
+# 单服务启停 / 重启
+curl -s -X POST http://127.0.0.1:8787/api/services/action \
+  -H 'Content-Type: application/json' -d '{"key":"scrcpy","action":"restart"}'
 ```
 
 若启动时设置了 `--token`，所有 `/api/*`（`/api/health` 除外）需附带令牌：

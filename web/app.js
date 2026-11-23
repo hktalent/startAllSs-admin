@@ -15,6 +15,21 @@ async function api(path, opts = {}) {
 let cfg = null;
 let selIdx = 0;
 let autoTimer = null;
+let svcStates = {};          // key -> 运行状态（后端 /api/services/status）
+let svcStatusBusy = false;
+let svcTimer = null;
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+/* 本地访问地址：scheme://host:port/（不带探活路径，方便直接打开首页） */
+function localBase(s) {
+  if (!s || !s.localPort) return '';
+  const scheme = s.localScheme || 'http';
+  const host = s.localHost || '127.0.0.1';
+  return `${scheme}://${host}:${s.localPort}/`;
+}
 
 function toast(msg, kind = '') {
   const el = document.getElementById('toast');
@@ -35,6 +50,7 @@ document.querySelectorAll('.tab').forEach(t => {
     });
     if (t.dataset.tab === 'logs') refreshLogs();
     if (t.dataset.tab === 'ld') refreshLaunchd();
+    if (t.dataset.tab === 'svc') refreshSvcStatus();
   };
 });
 
@@ -45,7 +61,145 @@ async function loadCfg() {
   if (cfg.services[selIdx]) renderEditor();
   renderGlobal();
   refreshLaunchd();
+  refreshSvcStatus();
 }
+
+/* ---------- 单服务运行状态 ---------- */
+function stateDot(st) {
+  if (!st || !st.enabled) return '';
+  const h = st.health || {};
+  if (st.state === 'running') return (h.url && !h.ok) ? 'warn' : 'ok';
+  if (st.state === 'partial') return 'warn';
+  if (st.state === 'stopped') return '';
+  return 'err';
+}
+
+function paintStatus(key) {
+  const el = document.querySelector('.svc-card .stat[data-st="' + key + '"]');
+  if (!el) return;
+  const st = svcStates[key];
+  if (!st) {
+    el.innerHTML = '<span class="dot"></span><span class="txt">检查中…</span>';
+    return;
+  }
+  const h = st.health || {};
+  const bits = [
+    `<span class="dot ${stateDot(st)}"></span>`,
+    `<span class="txt">${esc(st.label || st.state || '未知')}</span>`,
+  ];
+  if (st.type === 'tmux' || st.type === 'process') {
+    bits.push(`<span class="meta">tmux ${esc(st.tmuxSession || '-')}${st.tmuxRunning ? '' : '（缺失）'}${st.pid ? ' · PID ' + st.pid : ''}</span>`);
+  } else if (st.containers && st.containers.length) {
+    const run = st.containers.filter(c => c.state === 'running').length;
+    bits.push(`<span class="meta">容器 ${run}/${st.containers.length}</span>`);
+  }
+  if (h.url) {
+    bits.push(h.ok
+      ? `<span class="meta">探活 ${h.code}${h.elapsed ? ' · ' + esc(h.elapsed) : ''}</span>`
+      : `<span class="meta warn-txt">探活失败${h.code ? ' ' + h.code : ''}</span>`);
+  }
+  if (st.watchdogLabel) {
+    bits.push(`<span class="meta ${st.watchdogLoaded ? '' : 'warn-txt'}">守护 ${st.watchdogLoaded ? '运行中' : '已暂停'}</span>`);
+  }
+  el.innerHTML = bits.join('');
+  el.title = [
+    st.message || '',
+    h.url ? '探活地址: ' + h.url : '',
+    h.error || '',
+  ].filter(Boolean).join('\n');
+}
+
+function paintAllStatus() {
+  Object.keys(svcStates).forEach(paintStatus);
+  paintEditorStatus();
+}
+
+function paintEditorStatus() {
+  const el = document.getElementById('ed-status');
+  if (!el) return;
+  const s = cfg && cfg.services[selIdx];
+  if (!s) return;
+  const st = svcStates[s.key];
+  if (!st) { el.innerHTML = '状态检查中…'; return; }
+  const h = st.health || {};
+  const bits = [`<span class="dot ${stateDot(st)}"></span>`, `<b>${esc(st.label || st.state)}</b>`];
+  if (st.type === 'tmux' || st.type === 'process') {
+    bits.push(`<span>tmux 会话 ${esc(st.tmuxSession || '-')} ${st.tmuxRunning ? '存在' : '缺失'}${st.pid ? ' · PID ' + st.pid : ''}</span>`);
+  } else {
+    (st.containers || []).forEach(c => {
+      bits.push(`<span class="cchip">${c.exists ? (c.state === 'running' ? '●' : '○') : '⊘'} ${esc(c.name)}${c.health ? ' · ' + esc(c.health) : ''}</span>`);
+    });
+  }
+  if (h.url) {
+    bits.push(`<span>探活 ${h.ok ? '正常' : '失败'}${h.code ? ' · HTTP ' + h.code : ''}${h.error ? ' · ' + esc(h.error) : ''}</span>`);
+  }
+  if (st.watchdogLabel) {
+    bits.push(`<span>自愈守护 ${esc(st.watchdogLabel)} ${st.watchdogLoaded ? '运行中' : '已暂停'}</span>`);
+  }
+  if (st.message) bits.push(`<span class="muted">${esc(st.message)}</span>`);
+  bits.push(`<span class="muted">检查于 ${esc(st.checkedAt || '')}</span>`);
+  el.innerHTML = bits.join('');
+}
+
+async function refreshSvcStatus(manual = false) {
+  if (svcStatusBusy) return;
+  svcStatusBusy = true;
+  try {
+    const r = await api('/api/services/status');
+    svcStates = {};
+    (r.services || []).forEach(st => { svcStates[st.key] = st; });
+    paintAllStatus();
+  } catch (e) {
+    if (manual) toast('状态刷新失败: ' + e.message, 'err');
+  } finally {
+    svcStatusBusy = false;
+  }
+}
+
+function showSvcOutput(key, text) {
+  document.getElementById('svc-runlog').style.display = '';
+  document.getElementById('svc-runlog-key').textContent = key;
+  document.getElementById('svc-out').textContent = text;
+}
+
+const ACT_LABEL = { start: '启动', stop: '停止', restart: '重启' };
+
+async function doSvcAction(key, action, btn) {
+  const label = ACT_LABEL[action] || action;
+  if (action === 'stop' && !confirm(`确认停止服务「${key}」？\n该操作只停容器/tmux 会话，不会删除容器。`)) return;
+  let old = '';
+  if (btn) { old = btn.textContent; btn.disabled = true; btn.textContent = '…'; }
+  try {
+    const r = await api('/api/services/action', { method: 'POST', body: JSON.stringify({ key, action }) });
+    if (r.status) svcStates[key] = r.status;
+    paintAllStatus();
+    showSvcOutput(key, `$ ${label} ${key}\n\n` + (r.output || '(无输出)') + (r.error ? `\n[错误] ${r.error}` : ''));
+    toast(`${key} ${label}${r.ok ? '完成' : '失败'}${r.error ? '：' + r.error : ''}`, r.ok ? 'ok' : 'err');
+    refreshSvcStatus();
+  } catch (e) {
+    toast(`${label} ${key} 失败: ${e.message}`, 'err');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = old; }
+  }
+}
+
+document.getElementById('btn-svc-refresh').onclick = () => refreshSvcStatus(true);
+document.getElementById('svc-auto').onchange = updateSvcAutoTimer;
+document.getElementById('svc-runlog-close').onclick = () => {
+  document.getElementById('svc-runlog').style.display = 'none';
+};
+
+function updateSvcAutoTimer() {
+  const on = document.getElementById('svc-auto') && document.getElementById('svc-auto').checked;
+  if (svcTimer) { clearInterval(svcTimer); svcTimer = null; }
+  if (on) {
+    svcTimer = setInterval(() => {
+      if (document.getElementById('tab-svc').style.display === 'none') return;
+      refreshSvcStatus();
+    }, 15000);
+  }
+}
+updateSvcAutoTimer();
 
 /* ---------- Service list ---------- */
 function renderSvcList() {
@@ -57,13 +211,31 @@ function renderSvcList() {
     const pub = (s.publics || []).map(p => p.subdomain).filter(Boolean).join(',');
     card.innerHTML = `
       <div class="k">${s.key} <span class="tag">${s.type}</span>${s.builtin ? '' : ' <span class="tag">本地</span>'}</div>
-      <div class="n">${s.name || '(未命名)'}</div>
-      <div class="meta">📁 ${s.dir || '-'}</div>
-      <div class="meta">🐳 ${(s.containers || []).join(', ') || '-'}　→　${pub || '仅本地（无域名映射）'}</div>
-      <div class="meta">🔌 ${s.localScheme}://${s.localHost}:${s.localPort}${s.localHealthPath || ''}</div>`;
+      <div class="n">${esc(s.name || '(未命名)')}</div>
+      <div class="stat" data-st="${s.key}"><span class="dot"></span><span class="txt">检查中…</span></div>
+      <div class="meta">📁 ${esc(s.dir || '-')}</div>
+      <div class="meta">${s.type === 'process'
+        ? '⚙ ' + esc(s.command || '-')
+        : '🐳 ' + esc((s.containers || []).join(', ') || '-') + '　→　' + esc(pub || '仅本地（无域名映射）')}</div>
+      <div class="meta">${localBase(s)
+        ? `<a class="svc-link" href="${esc(localBase(s))}" target="_blank" rel="noopener"
+             title="新窗口打开 ${esc(localBase(s))}">🔌 ${esc(localBase(s))} ↗</a>`
+        : '🔌 未配置本地端口'}</div>
+      <div class="acts">
+        <button data-svcact="start" data-key="${s.key}" title="启动该服务">▶ 启动</button>
+        <button data-svcact="restart" data-key="${s.key}" title="重启该服务">↻ 重启</button>
+        <button class="danger" data-svcact="stop" data-key="${s.key}" title="停止该服务">■ 停止</button>
+      </div>`;
     card.onclick = () => { selIdx = i; renderSvcList(); renderEditor(); };
+    card.querySelectorAll('[data-svcact]').forEach(b => {
+      b.onclick = (ev) => { ev.stopPropagation(); doSvcAction(b.dataset.key, b.dataset.svcact, b); };
+    });
+    card.querySelectorAll('a').forEach(a => {
+      a.onclick = (ev) => ev.stopPropagation();  // 只打开链接，不顺带选中卡片
+    });
     box.appendChild(card);
   });
+  paintAllStatus();
 }
 
 /* ---------- Service editor ---------- */
@@ -78,14 +250,28 @@ function renderEditor() {
   document.getElementById('ed-containers').value = (s.containers || []).join(', ');
   document.getElementById('ed-command').value = s.command || '';
   document.getElementById('ed-tmux').value = s.tmuxSession || '';
+  document.getElementById('ed-logfile').value = s.logFile || '';
+  document.getElementById('ed-watchdog').value = s.watchdogLabel || '';
   document.getElementById('ed-scheme').value = s.localScheme || 'http';
   document.getElementById('ed-host').value = s.localHost || '127.0.0.1';
   document.getElementById('ed-port').value = s.localPort || '';
   document.getElementById('ed-lpath').value = s.localHealthPath || '/';
+  const open = document.getElementById('ed-open');
+  if (open) {
+    if (s.localPort > 0) {
+      open.href = localBase(s);
+      open.textContent = '↗ 打开本地服务（' + localBase(s) + '）';
+      open.style.display = '';
+    } else {
+      open.removeAttribute('href');
+      open.style.display = 'none';
+    }
+  }
   if (!s.publics) s.publics = [];   // 空 = 无域名映射，仅本地托管（不自动补子域名）
   renderPublics();
   renderExtras();
   document.getElementById('ed-preview').style.display = 'none';
+  paintEditorStatus();
 }
 
 function renderPublics() {
@@ -169,6 +355,8 @@ function collectEditor() {
   s.containers = document.getElementById('ed-containers').value.split(',').map(x => x.trim()).filter(Boolean);
   s.command = document.getElementById('ed-command').value;
   s.tmuxSession = document.getElementById('ed-tmux').value;
+  s.logFile = document.getElementById('ed-logfile').value;
+  s.watchdogLabel = (document.getElementById('ed-watchdog').value || '').trim();
   s.localScheme = document.getElementById('ed-scheme').value;
   s.localHost = document.getElementById('ed-host').value;
   s.localPort = +document.getElementById('ed-port').value || 0;
