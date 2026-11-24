@@ -50,6 +50,7 @@ type ServiceState struct {
 	Health         HealthInfo       `json:"health"`
 	WatchdogLabel  string           `json:"watchdogLabel,omitempty"`
 	WatchdogLoaded bool             `json:"watchdogLoaded"`
+	Stopped        bool             `json:"stopped"` // 管理台登记的手工停止（脚本自愈/探活会跳过）
 	CheckedAt      string           `json:"checkedAt"`
 }
 
@@ -374,6 +375,7 @@ func collectStates(services []Service, onlyKey string) []ServiceState {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			st := collectServiceState(s)
+			st.Stopped = IsServiceStopped(s.Key)
 			mu.Lock()
 			byKey[s.Key] = st
 			mu.Unlock()
@@ -468,11 +470,14 @@ func PerformServiceAction(s Service, action string) (string, error) {
 		if err != nil {
 			return out, err
 		}
+		_ = MarkServiceStopped(s.Key, false) // 手工启动 = 解除停止态
 		wd, werr := setWatchdog(s, true)
 		return out + wd, werr
 	case "stop":
 		out, err := stopService(s)
 		wd, werr := setWatchdog(s, false)
+		// 登记停止态：让 startAllSs.sh 的自愈跳过它，也让探活不再 curl 它的公网地址。
+		_ = MarkServiceStopped(s.Key, true)
 		if err != nil {
 			return out + wd, err
 		}
@@ -490,6 +495,7 @@ func PerformServiceAction(s Service, action string) (string, error) {
 		if startErr != nil {
 			return b.String(), startErr
 		}
+		_ = MarkServiceStopped(s.Key, false) // 重启成功 = 解除停止态
 		if stopErr != nil {
 			return b.String(), nil // 本来就没在跑也算重启成功
 		}

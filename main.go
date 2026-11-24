@@ -265,6 +265,14 @@ func handleServicesAction(w http.ResponseWriter, r *http.Request) {
 	}
 
 	out, actErr := PerformServiceAction(*svc, req.Action)
+	// 停止态变化后立刻对齐 startAllSs.config（自愈/探活是否跳过该服务）
+	syncMsg := ""
+	if err := SyncShellConfig(); err != nil {
+		syncMsg = "\n[startAllSs.config 同步失败] " + err.Error()
+	} else {
+		syncMsg = "\n[startAllSs.config 已按停止态重写]"
+	}
+	out += syncMsg
 	states := collectStates(cfg.Services, req.Key)
 	var st any
 	if len(states) > 0 {

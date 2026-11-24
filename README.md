@@ -145,10 +145,28 @@ rm ~/Library/LaunchAgents/com.51pwn.startallss-admin.plist
 卡片底部三个按钮（点按钮不会触发展开编辑器）：
 
 - **▶ 启动**：容器类型先 `docker start` 已存在的容器；有容器不存在且目录里有 compose 文件时，回退 `docker compose -f <file> up -d`。tmux 类型优先执行「启动脚本」，其次「启动命令」，都没配则自动识别目录下的 `start.sh` / `start0.sh` / `run.sh`，用 `tmux new-session -d -s <会话> -c <目录>` 拉起。
-- **■ 停止**：容器类型执行 `docker stop`（**不会** `compose down`，不删容器/网络/卷）；tmux / process 类型先执行「停止脚本」或结束 tmux 会话，再按端口找到 PID 发 `SIGTERM`，16 秒内没退再 `SIGKILL`。停止前会弹一次确认。
+- **■ 停止**：容器类型执行 `docker stop`（**不会** `compose down`，不删容器/网络/卷）；tmux / process 类型先执行「停止脚本」或结束 tmux 会话，再按端口找到 PID 发 `SIGTERM`，16 秒内没退再 `SIGKILL`。停止前会弹一次确认。停止成功后会登记「手工停止」状态（见下）。
 - **↻ 重启**：先停再等 2 秒启动，输出里分段回显。
 
 启停结果与命令输出显示在「操作输出」面板；`enabled=false` 的服务会被拒绝操作并提示先启用。docker / tmux 的报错（例如 Docker 守护进程不可用、目录没有 compose 文件）会原样带到界面，便于定位。
+
+#### 手工停止是持久状态（自愈与探活都会跳过）
+
+管理台点「■ 停止」不只是把进程/容器停掉，还会把服务 `key` 记进 `~/.startAllSs-admin/state.json` 的 `stopped` 列表，「应用配置」时渲染成 `STOPPED_SERVICES='tv stock'` 写进 `startAllSs.config`。
+
+脚本侧据此短路，避免「停 5 分钟又被 launchd 拉起来 + 还在 curl 它的公网地址」：
+
+| 脚本动作 | 已手工停止的服务 |
+|---|---|
+| `start`（launchd 每 5 分钟自愈） | 跳过对应 `ensure_*`，不拉起 |
+| `verify_all_public`（每轮必跑的公网验证） | 不 curl，只打印「跳过 公网 tv（管理台已手工停止）」 |
+| `status` | `[public tv]` / `[local 8080]` 显示「手工停止（跳过探活）」，不发请求 |
+| `check`（只读健康检查） | 整块跳过，不再因为「故意停掉的服务」把 `_rc` 判成 1（避免 `check || start` 的 cron 把它复活） |
+| `LOCAL_SERVICE_*` 通用服务 | 同样按 key 跳过拉起/修复/探活 |
+
+恢复：在管理台点「▶ 启动」或「↻ 重启」，成功即清除停止态（下一轮自愈恢复正常托管）。卡片和编辑面板会显示「手工停止 · 自愈与探活已跳过」提示。
+
+> 注意：被标记停止的服务如果本来就是要重建的容器（如 `ws-scrcpy-home` 已 MISSING），自愈不会帮你 `compose up` 重建——这正是「手工停止」的语义。要重建就先点「启动」。
 
 #### 单二进制 / 前台进程（process 类型）
 

@@ -101,6 +101,9 @@ function paintStatus(key) {
   if (st.watchdogLabel) {
     bits.push(`<span class="meta ${st.watchdogLoaded ? '' : 'warn-txt'}">守护 ${st.watchdogLoaded ? '运行中' : '已暂停'}</span>`);
   }
+  if (st.stopped) {
+    bits.push('<span class="meta warn-txt">手工停止 · 自愈与探活已跳过</span>');
+  }
   el.innerHTML = bits.join('');
   el.title = [
     st.message || '',
@@ -136,6 +139,7 @@ function paintEditorStatus() {
   if (st.watchdogLabel) {
     bits.push(`<span>自愈守护 ${esc(st.watchdogLabel)} ${st.watchdogLoaded ? '运行中' : '已暂停'}</span>`);
   }
+  if (st.stopped) bits.push('<span>手工停止 · 自愈与探活已跳过（点「启动」恢复）</span>');
   if (st.message) bits.push(`<span class="muted">${esc(st.message)}</span>`);
   bits.push(`<span class="muted">检查于 ${esc(st.checkedAt || '')}</span>`);
   el.innerHTML = bits.join('');

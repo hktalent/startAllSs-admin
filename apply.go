@@ -27,6 +27,23 @@ type ApplyResult struct {
 	Preview         string `json:"preview"`
 }
 
+// SyncShellConfig 只重写 startAllSs.config（不动 plist / launchd / 隧道）。
+// 用于「手工停止 / 启动」后立刻让脚本行为与 state.json 对齐，避免要等下一次「应用配置」。
+func SyncShellConfig() error {
+	cfg, err := loadConfig()
+	if err != nil {
+		return err
+	}
+	path := generatedConfigPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("创建目录失败: %w", err)
+	}
+	if err := os.WriteFile(path, []byte(cfg.RenderShellConfig()), 0o644); err != nil {
+		return fmt.Errorf("写入 startAllSs.config 失败: %w", err)
+	}
+	return nil
+}
+
 // Apply 把已保存的 config 渲染写入 startAllSs.config，并同步 launchd 自愈周期。
 func Apply() (*ApplyResult, error) {
 	cfg, err := loadConfig()

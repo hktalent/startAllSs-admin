@@ -306,6 +306,10 @@ func (c *Config) RenderShellConfig() string {
 	w("CF_TUNNEL_PIDFILE", c.Global.CfPidFile)
 	w("RUN_LOG", c.Global.RunLog)
 
+	// 手工停止的服务：脚本的自愈启动与公网/本地探活都要跳过（否则停 5 分钟又被拉起来）
+	st := loadState()
+	w("STOPPED_SERVICES", strings.Join(dedupe(st.Stopped), " "))
+
 	// 按 key 排序输出，保证稳定
 	keys := make([]string, 0, len(c.Services))
 	byKey := make(map[string]Service)
