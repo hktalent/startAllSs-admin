@@ -217,6 +217,25 @@ rm ~/Library/LaunchAgents/com.51pwn.startallss-admin.plist
 - **「应用配置」**：在保存基础上，渲染生成 `startAllSs.config` → 写入脚本同目录 → 更新 plist `StartInterval` → 重载 launchd。修改容器/目录/端口/子域名/自愈周期后，必须点「应用配置」才会对 `startAllSs.sh` 生效。
 - **「预览」**：查看将要生成的 `startAllSs.config` 内容，不写盘。
 
+#### 公网子域名到底是怎么生效的（应用配置会做的事）
+
+一个子域名能访问，需要 4 段链路全部到位，缺一段就是「配了但打不开」：
+
+1. **界面配置**：服务的「公网子域名」→ `*_PUBLIC_URL`（只影响脚本里的地址变量，**本身不产生任何路由**）。
+2. **Cloudflare DNS**：`<sub>.<baseDomain>` 必须是代理开启的 CNAME → `<TUNNEL_ID>.cfargotunnel.com`。只是 `*.51pwn.com` 通配符解析出来的地址并不指向本隧道，会得到 522/超时。
+3. **隧道 ingress**：`CF_CONFIG` 里必须有对应 `hostname`，回源 `scheme://host.docker.internal:<本地端口>`（https 上游自动加 `noTLSVerify`）。
+4. **隧道进程加载配置**：容器模式要把配置送进容器再重启（该容器的 `/etc/cloudflared/config.yml` 是**镜像内烘焙**的，没有 bind mount）。
+
+「应用配置」现在会把这 4 步补齐：
+
+- 写 `startAllSs.config` + 同步 plist 周期 + 重载 launchd（原有行为）；
+- 重写 `CF_CONFIG` 中的 **managed 块**（`# >>> startAllSs-admin managed ...` 标记之间），只补「配置里有子域名、但文件里没有该 hostname」的规则，**手写规则一律保留**（www / aitag / tv 等历史规则不受影响）；子域名删掉后 managed 块里对应规则自动消失；
+- 配置有变化时 `docker cp` 送进 `CF_CONTAINER` 并 `docker restart`（无变化则不动隧道，避免无谓中断）；
+- 为每个子域名确保 DNS：读 `~/.cloudflared/cert.pem` 里的 apiToken 调 Cloudflare API，缺记录就建 CNAME、指错就改写；API 不可用时回退 `cloudflared tunnel route dns -o`；
+- 同步过程全部写进「应用配置」返回值 `tunnelLog`，界面会展示在预览区；失败只告警，不阻断 shell 配置落地。
+
+> 注意：cloudflared 容器一旦被 compose **重新创建**，容器内配置会回退到镜像里烘焙的旧版本，届时再点一次「应用配置」即可（脚本自愈不会重建该容器）。
+
 ---
 
 ## 它如何作用于 startAllSs.sh

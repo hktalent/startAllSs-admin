@@ -156,6 +156,7 @@ func handleApply(w http.ResponseWriter, r *http.Request) {
 			"startInterval":   res.StartInterval,
 			"launchdReloaded": res.LaunchdReloaded,
 			"reloadLog":       res.ReloadLog,
+			"tunnelLog":       res.TunnelLog,
 			"preview":         res.Preview,
 		}
 	}

@@ -23,6 +23,7 @@ type ApplyResult struct {
 	StartInterval   int    `json:"startInterval"`
 	LaunchdReloaded bool   `json:"launchdReloaded"`
 	ReloadLog       string `json:"reloadLog"`
+	TunnelLog       string `json:"tunnelLog"`
 	Preview         string `json:"preview"`
 }
 
@@ -35,7 +36,7 @@ func Apply() (*ApplyResult, error) {
 	res := &ApplyResult{
 		ConfigPath:    configPath(),
 		GeneratedPath: generatedConfigPath(),
-		PlistPath:    plistPath(),
+		PlistPath:     plistPath(),
 		StartInterval: cfg.Global.AutoFixIntervalSec,
 		Preview:       cfg.RenderShellConfig(),
 	}
@@ -60,5 +61,18 @@ func Apply() (*ApplyResult, error) {
 		return res, fmt.Errorf("重载 launchd 失败: %w", err)
 	}
 	res.LaunchdReloaded = true
+
+	// 4) 同步公网入口（隧道 ingress + 进程重载 + DNS CNAME）
+	//    以前只有 *_PUBLIC_URL 环境变量，隧道里没有对应 hostname、DNS 也没记录，
+	//    所以在界面里配了子域名照样访问不了。这里把链路补全，失败只告警不阻断。
+	cfg, err = loadConfig()
+	if err == nil {
+		if tlog, terr := SyncPublicAccess(cfg); tlog != "" {
+			res.TunnelLog = tlog
+			if terr != nil {
+				return res, fmt.Errorf("公网入口同步失败: %w", terr)
+			}
+		}
+	}
 	return res, nil
 }

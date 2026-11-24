@@ -379,7 +379,12 @@ async function saveCfg(apply = false) {
     toast('已保存到 config.json', 'ok');
     if (apply) {
       const r = await api('/api/apply', { method: 'POST' });
-      toast(r.ok ? '配置已应用，launchd 已重载' : '应用完成（有告警）', r.ok ? 'ok' : 'warn');
+      toast(r.ok ? '配置已应用（含隧道 ingress / DNS 同步）' : '应用完成（有告警）', r.ok ? 'ok' : 'warn');
+      if (r.tunnelLog) {
+        const pre = document.getElementById('ed-preview');
+        pre.style.display = '';
+        pre.textContent = '[公网入口同步]\n' + r.tunnelLog + '\n\n[shell 配置]\n' + (r.preview || '');
+      }
       refreshLaunchd();
     }
   } catch (e) { toast(e.message, 'err'); }
