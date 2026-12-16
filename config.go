@@ -322,7 +322,8 @@ func (c *Config) RenderShellConfig() string {
 	writeCommon := func(prefix string, s Service) {
 		w(prefix+"_DIR", s.Dir)
 		w(prefix+"_LOCAL_URL", localURL(s.LocalScheme, s.LocalHost, s.LocalPort))
-		if len(s.Publics) > 0 {
+		// TCP 入口不是 HTTP 服务，脚本没有可探活的 *_PUBLIC_URL
+		if len(s.Publics) > 0 && schemeOf(s) != "tcp" {
 			w(prefix+"_PUBLIC_URL", publicURL("https", s.Publics[0].Subdomain, c.Global.BaseDomain))
 		}
 	}

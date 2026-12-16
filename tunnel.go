@@ -56,19 +56,26 @@ func (c *Config) publicTargets() []publicTarget {
 			if base != "" && !strings.HasSuffix(sub, "."+base) {
 				fqdn = sub + "." + base
 			}
+			scheme := schemeOf(s)
 			t := publicTarget{
 				Key:     s.Key,
 				Name:    s.Name,
 				FQDN:    fqdn,
-				Service: fmt.Sprintf("%s://host.docker.internal:%d", schemeOf(s), s.LocalPort),
+				Service: fmt.Sprintf("%s://host.docker.internal:%d", scheme, s.LocalPort),
 			}
-			if schemeOf(s) == "https" {
+			switch scheme {
+			case "https":
 				// 自签证书服务（chat / qs）：不校验上游证书
 				t.Extra = "\n      noTLSVerify: true"
-			} else {
+			case "tcp":
+				// 任意 TCP（如 cloudflared access tcp 回连）：不能带 HTTP 专属的
+				// originRequest（httpHostHeader），探活也不走 https。
+			default:
 				t.Extra = "\n      httpHostHeader: " + fqdn
 			}
-			t.HealthURL = "https://" + fqdn + "/"
+			if scheme != "tcp" {
+				t.HealthURL = "https://" + fqdn + "/"
+			}
 			out = append(out, t)
 		}
 	}
@@ -77,8 +84,11 @@ func (c *Config) publicTargets() []publicTarget {
 }
 
 func schemeOf(s Service) string {
-	if strings.EqualFold(s.LocalScheme, "https") {
+	switch strings.ToLower(strings.TrimSpace(s.LocalScheme)) {
+	case "https":
 		return "https"
+	case "tcp":
+		return "tcp"
 	}
 	return "http"
 }
@@ -90,6 +100,10 @@ func renderIngressRules(targets []publicTarget) string {
 		b.WriteString("  # " + t.Name + " (" + t.Key + ") · " + t.FQDN + "\n")
 		b.WriteString("  - hostname: " + t.FQDN + "\n")
 		b.WriteString("    service: " + t.Service + "\n")
+		if strings.HasPrefix(t.Service, "tcp://") {
+			// TCP 源站（cloudflared access tcp）不需要 originRequest
+			continue
+		}
 		b.WriteString("    originRequest:\n")
 		b.WriteString("      connectTimeout: 30s" + t.Extra + "\n")
 	}
